@@ -1,0 +1,11 @@
+# Temporary diagnostic: checks whether hosted runners pick up jobs at all.
+name: Runner check
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Linux runner OK"
