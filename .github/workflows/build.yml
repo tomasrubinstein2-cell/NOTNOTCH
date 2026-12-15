@@ -1,0 +1,88 @@
+# Builds the app without an Apple Developer account (ad-hoc signed)
+# and uploads a zipped .app you can download from the run page.
+name: Build app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # lets you start a build by hand from the Actions tab
+
+permissions:
+  contents: read
+
+# If you push twice quickly, cancel the older build to save macOS minutes
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      PROJECT: boringNotch     # .xcodeproj name (without extension)
+      SCHEME: boringNotch      # Xcode scheme to build
+      CONFIGURATION: Release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select newest Xcode
+        run: |
+          # Pick the highest-versioned Xcode installed on the runner
+          XCODE_PATH="$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)"
+          echo "Using $XCODE_PATH"
+          sudo xcode-select -s "$XCODE_PATH"
+          xcodebuild -version
+
+      - name: Resolve Swift packages
+        run: xcodebuild -resolvePackageDependencies -project "$PROJECT.xcodeproj" -scheme "$SCHEME"
+
+      - name: Build (ad-hoc signed)
+        run: |
+          set -o pipefail
+          # CODE_SIGN_IDENTITY="-" means ad-hoc signing: no certificate or team needed.
+          # Entitlements are still embedded, so sandbox/permissions keep working locally.
+          xcodebuild build \
+            -project "$PROJECT.xcodeproj" \
+            -scheme "$SCHEME" \
+            -configuration "$CONFIGURATION" \
+            -destination "generic/platform=macOS" \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            ONLY_ACTIVE_ARCH=NO \
+            | tee build.log
+
+      - name: Package .app as zip
+        run: |
+          set -euo pipefail
+          # Find the built app whatever its product name is (survives a rename)
+          APP_PATH="$(find "build/Build/Products/$CONFIGURATION" -maxdepth 1 -name '*.app' | head -n 1)"
+          if [[ -z "$APP_PATH" ]]; then
+            echo "::error::No .app found in build output"
+            exit 1
+          fi
+          APP_NAME="$(basename "$APP_PATH" .app)"
+          mkdir -p out
+          # ditto keeps framework symlinks and permissions intact (plain zip breaks them)
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "out/$APP_NAME.zip"
+          echo "APP_NAME=$APP_NAME" >> "$GITHUB_ENV"
+          codesign -dv "$APP_PATH" 2>&1 | head -n 5
+
+      - name: Upload app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.APP_NAME }}
+          path: out/${{ env.APP_NAME }}.zip
+          retention-days: 14
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log
+          path: build.log
