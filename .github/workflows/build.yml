@@ -17,7 +17,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # Intel runner: arm64 macOS runners often sit in queue for capacity reasons.
+    # The build still produces a universal app (ONLY_ACTIVE_ARCH=NO).
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       PROJECT: boringNotch     # .xcodeproj name (without extension)
